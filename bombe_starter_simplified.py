@@ -120,7 +120,36 @@ def _core_tables(order: tuple[str, str, str], positions: str, last_index: int) -
     #   * for every contact x=0..25, calculate rotor-only transformation
     #     R_i(x) using forward rotor trip, reflector, backward rotor trip
     # Return a list of length last_index+1, each a tuple of 26 indices.
-    raise NotImplementedError('TODO 4: _core_tables')
+    if len(order) != 3 or len(set(order)) != 3 or any(name not in ROTOR_SPECS for name in order):
+        raise ValueError('Order must be three different rotors from I, II, III')
+    if not isinstance(positions, str) or len(positions) != 3:
+        raise ValueError('Positions must be three letters')
+    if not isinstance(last_index, int) or last_index < 0:
+        raise ValueError('last_index must be a non-negative integer')
+    left, middle, right = (Rotor(name, *ROTOR_SPECS[name], position=letter)
+                           for name, letter in zip(order, positions.upper()))
+    reflector = Reflector(REFLECTOR_B)
+    tables = []
+    for _ in range(last_index + 1):
+        middle_at_notch = middle.at_notch      # read notch flags BEFORE moving
+        right_at_notch = right.at_notch
+        if middle_at_notch:
+            left.advance()
+        if middle_at_notch or right_at_notch:
+            middle.advance()
+        right.advance()
+        table = []
+        for x in range(26):
+            y = right.forward(x)
+            y = middle.forward(y)
+            y = left.forward(y)
+            y = reflector.reflect(y)
+            y = left.backward(y)
+            y = middle.backward(y)
+            y = right.backward(y)
+            table.append(y)
+        tables.append(tuple(table))
+    return tables
 
 
 def _assign(mapping: dict[str, str], a: str, b: str) -> bool:
@@ -179,7 +208,28 @@ class BombeSimulator:
         # Decrypt from index 0, since stepping before the crib still matters.
         # Return ALL matches as (order_tuple, windows, offset), in exploration
         # order, not just the first match.
-        raise NotImplementedError('TODO 3: search_no_plugboard')
+        if orders is None:
+            orders = list(permutations(ROTOR_SPECS))
+        if positions is None:
+            positions = [''.join(w) for w in product(ALPHABET, repeat=3)]
+        allowed = set(self.alignments())
+        if offsets is None:
+            offsets = sorted(allowed)
+        offsets = [o for o in offsets if o in allowed]   # collisions can never match
+        matches = []
+        if not offsets:
+            return matches
+        crib_length = len(self._crib)
+        prefix = self._ciphertext[:max(offsets) + crib_length]   # enough text for every offset
+        for order in orders:
+            order = tuple(order)
+            for windows in positions:
+                windows = windows.upper()
+                plaintext = make_machine(positions=windows, order=order, pairs=()).process_text(prefix)
+                for offset in offsets:
+                    if plaintext[offset:offset + crib_length] == self._crib:
+                        matches.append((order, windows, offset))
+        return matches
 
     def propagate(self, menu: CribMenu, order: tuple[str, str, str], positions: str,
                   test_letter: str, guessed_partner: str, max_pairs: int = 10) -> dict:
