@@ -250,7 +250,46 @@ class BombeSimulator:
         # ValueError. Reject > max_pairs nontrivial swaps.
         # Return partial mapping, pair list, fixed letters, and counts of
         # checked / unresolved menu edges (see instructor specification).
-        raise NotImplementedError('TODO 5: BombeSimulator.propagate')
+        for name, letter in (('test_letter', test_letter), ('guessed_partner', guessed_partner)):
+            if not isinstance(letter, str) or len(letter) != 1 or letter.upper() not in ALPHABET:
+                raise ValueError(f'{name} must be one letter A-Z')
+        if not isinstance(max_pairs, int) or max_pairs < 0:
+            raise ValueError('max_pairs must be a non-negative integer')
+        test_letter = test_letter.upper()
+        guessed_partner = guessed_partner.upper()
+        tables = _core_tables(order, positions, menu.edges[-1][0])
+
+        mapping: dict[str, str] = {}
+
+        def assign(a: str, b: str) -> bool:
+            changed = _assign(mapping, a, b)           # raises ValueError on contradiction
+            if _pair_count(mapping) > max_pairs:
+                raise ValueError('Too many plugboard pairs')
+            return changed
+
+        assign(test_letter, guessed_partner)
+        changed = True
+        while changed:
+            changed = False
+            for index, plain, cipher in menu.edges:
+                core = tables[index]
+                if plain in mapping:                   # S(C) = R_i(S(P))
+                    changed |= assign(cipher, ALPHABET[core[ALPHABET.index(mapping[plain])]])
+                if cipher in mapping:                  # S(P) = R_i(S(C))  (R_i is an involution)
+                    changed |= assign(plain, ALPHABET[core[ALPHABET.index(mapping[cipher])]])
+
+        checked = sum(1 for _index, plain, cipher in menu.edges if plain in mapping or cipher in mapping)
+        return {
+            'order': tuple(order),
+            'positions': positions.upper(),
+            'test_letter': test_letter,
+            'guessed_partner': guessed_partner,
+            'mapping': dict(sorted(mapping.items())),
+            'pairs': tuple(sorted(a + b for a, b in mapping.items() if a < b)),
+            'fixed_letters': tuple(sorted(a for a, b in mapping.items() if a == b)),
+            'checked_edges': checked,
+            'unresolved_edges': len(menu.edges) - checked,
+        }
 
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
                  positions_to_try, test_letter: str | None = None,
@@ -263,7 +302,28 @@ class BombeSimulator:
         # TODO 6: For each candidate starting window and each hypothesized
         # partner, call propagate(). Discard contradictions and report all
         # surviving partial hypotheses. Never claim they are complete keys.
-        raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
+        if isinstance(positions_to_try, str):
+            raise ValueError('positions_to_try must be a list of three-letter windows')
+        windows_list = []
+        for windows in positions_to_try:
+            if not isinstance(windows, str) or len(windows) != 3 or any(ch not in ALPHABET for ch in windows.upper()):
+                raise ValueError('Each window must be three letters A-Z')
+            windows_list.append(windows.upper())
+        partner_list = []
+        for partner in partners:
+            if not isinstance(partner, str) or len(partner) != 1 or partner.upper() not in ALPHABET:
+                raise ValueError('Each partner must be one letter A-Z')
+            partner_list.append(partner.upper())
+        if test_letter is None:
+            test_letter = menu.suggested_test_letter()
+        stops = []
+        for windows in windows_list:
+            for partner in partner_list:
+                try:
+                    stops.append(self.propagate(menu, order, windows, test_letter, partner, max_pairs))
+                except ValueError:
+                    continue                           # contradiction or too many pairs: discard
+        return stops
 
 
 class CandidateChecker:
